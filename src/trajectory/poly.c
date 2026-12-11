@@ -17,7 +17,10 @@
  * this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#ifdef SKYBRUSH_NO_COMPLEX
+#else
 #include <complex.h>
+#endif
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -25,6 +28,17 @@
 
 #include <skybrush/memory.h>
 #include <skybrush/poly.h>
+
+#ifdef SKYBRUSH_NO_COMPLEX
+/* NuttX provides cbrt() but not cbrtf(). Keep the conversion explicit so the
+ * PX4 -Wdouble-promotion check still covers all other float operations. */
+static float sb_i_cbrtf(float value)
+{
+    return (float)cbrt((double)value);
+}
+
+#define cbrtf sb_i_cbrtf
+#endif
 
 static uint8_t sb_i_poly_count_significant_coeffs(const sb_poly_t* poly);
 static sb_error_t sb_i_poly_solve_1d(const sb_poly_t* poly, float rhs, float* roots, uint8_t* num_roots);
@@ -615,8 +629,10 @@ static sb_error_t sb_i_poly_solve_4d(const sb_poly_t* poly, float rhs, float* ro
             roots[1] = -u;
         }
     } else {
+#ifndef SKYBRUSH_NO_COMPLEX
         float complex u, v;
         float complex sqrt_delta;
+#endif
 
         if (delta > 0) {
             /* one real and two complex roots */
@@ -624,6 +640,25 @@ static sb_error_t sb_i_poly_solve_4d(const sb_poly_t* poly, float rhs, float* ro
             roots[0] = cbrtf(-q / 2 + sqrtf(delta)) + cbrtf(-q / 2 - sqrtf(delta));
         } else {
             /* three distinct real roots */
+#ifdef SKYBRUSH_NO_COMPLEX
+            /* Cardano's trigonometric form avoids <complex.h>, which NuttX
+             * does not provide. Clamp only round-off excursions of acosf's
+             * argument; the discriminant and root count are unchanged. */
+            float h = sqrtf(-p / 3.0f);
+            float arg = (-q / 2.0f) / (h * h * h);
+
+            if (arg > 1.0f) {
+                arg = 1.0f;
+            } else if (arg < -1.0f) {
+                arg = -1.0f;
+            }
+
+            float theta = acosf(arg) / 3.0f;
+            *num_roots = 3;
+            roots[0] = 2.0f * h * cosf(theta);
+            roots[1] = 2.0f * h * cosf(theta + 2.09439510239f);
+            roots[2] = 2.0f * h * cosf(theta + 4.18879020479f);
+#else
             sqrt_delta = csqrtf(delta);
             u = cpowf(-q / 2 + sqrt_delta, 1 / 3.0f);
             v = cpowf(-q / 2 - sqrt_delta, 1 / 3.0f);
@@ -631,6 +666,7 @@ static sb_error_t sb_i_poly_solve_4d(const sb_poly_t* poly, float rhs, float* ro
             roots[0] = crealf(u + v);
             roots[1] = crealf(-(u + v) / 2.0f + I * 0.5f * sqrtf(3) * (u - v));
             roots[2] = crealf(-(u + v) / 2.0f - I * 0.5f * sqrtf(3) * (u - v));
+#endif
         }
     }
 
